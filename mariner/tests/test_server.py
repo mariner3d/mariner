@@ -324,44 +324,58 @@ class MarinerServerTest(TestCase):
         response = self.client.get("/api/list_files")
         expect(response.get_json()).to_equal(
             {
-                "directories": [{"dirname": "subdir"}],
+                "directories": [{"dirname": "subdir", "last_modified": ANY}],
                 "files": [
                     {
                         "filename": "._foobar.ctb",
                         "path": "._foobar.ctb",
+                        "size_bytes": ANY,
+                        "last_modified": ANY,
                         "can_be_printed": False,
                     },
                     {
                         "filename": "foobar.ctb",
                         "path": "foobar.ctb",
+                        "size_bytes": ANY,
+                        "last_modified": ANY,
                         "print_time_secs": 5621,
                         "can_be_printed": True,
                     },
                     {
                         "filename": "case.CtB",
                         "path": "case.CtB",
+                        "size_bytes": ANY,
+                        "last_modified": ANY,
                         "print_time_secs": 5621,
                         "can_be_printed": True,
                     },
                     {
                         "filename": "README",
                         "path": "README",
+                        "size_bytes": ANY,
+                        "last_modified": ANY,
                         "can_be_printed": False,
                     },
                     {
                         "filename": "b.ctb",
                         "path": "b.ctb",
+                        "size_bytes": ANY,
+                        "last_modified": ANY,
                         "print_time_secs": 5621,
                         "can_be_printed": True,
                     },
                     {
                         "filename": "random_file.txt",
                         "path": "random_file.txt",
+                        "size_bytes": ANY,
+                        "last_modified": ANY,
                         "can_be_printed": False,
                     },
                     {
                         "filename": "a.ctb",
                         "path": "a.ctb",
+                        "size_bytes": ANY,
+                        "last_modified": ANY,
                         "print_time_secs": 5621,
                         "can_be_printed": True,
                     },
@@ -381,23 +395,44 @@ class MarinerServerTest(TestCase):
         response = self.client.get("/api/list_files?path=foo/bar/")
         expect(response.get_json()).to_equal(
             {
-                "directories": [{"dirname": "subdir"}],
+                "directories": [{"dirname": "subdir", "last_modified": ANY}],
                 "files": [
                     {
                         "filename": "b.ctb",
                         "path": "foo/bar/b.ctb",
+                        "size_bytes": ANY,
+                        "last_modified": ANY,
                         "print_time_secs": 5621,
                         "can_be_printed": True,
                     },
                     {
                         "filename": "a.ctb",
                         "path": "foo/bar/a.ctb",
+                        "size_bytes": ANY,
+                        "last_modified": ANY,
                         "print_time_secs": 5621,
                         "can_be_printed": True,
                     },
                 ],
             }
         )
+
+    def test_list_files_reports_size_and_modification_time(self) -> None:
+        with freeze_time("2020-03-15 12:00:00"):
+            self.fs.create_dir("/mnt/usb_share/models/")
+        with freeze_time("2020-03-16 08:30:00"):
+            self.fs.create_file("/mnt/usb_share/notes.txt", contents="0123456789")
+
+        response = self.client.get("/api/list_files")
+        listing = response.get_json()
+
+        expect(listing["directories"]).to_equal(
+            [{"dirname": "models", "last_modified": 1584273600.0}]
+        )
+        files = {f["filename"]: f for f in listing["files"]}
+        expect(files["notes.txt"]["size_bytes"]).to_equal(10)
+        expect(files["notes.txt"]["last_modified"]).to_equal(1584347400.0)
+        expect(files["foobar.ctb"]["size_bytes"]).to_equal(len(self.ctb_file_contents))
 
     def test_list_files_survives_an_unparseable_file(self) -> None:
         # A file with a supported extension that cannot be parsed (truncated,

@@ -260,6 +260,7 @@ def list_files() -> Union[str, Response]:
         for dir_entry in sorted(
             dir_entries, key=lambda t: t.stat().st_mtime, reverse=True
         ):
+            stat = dir_entry.stat()
             if dir_entry.is_file():
                 sliced_model_file: Optional[SlicedModelFile] = None
                 if get_file_extension(dir_entry.name) in get_supported_extensions():
@@ -291,6 +292,8 @@ def list_files() -> Union[str, Response]:
                     "path": str(
                         (path / dir_entry.name).relative_to(files_directory_resolved)
                     ),
+                    "size_bytes": stat.st_size,
+                    "last_modified": stat.st_mtime,
                 }
 
                 if sliced_model_file:
@@ -307,7 +310,9 @@ def list_files() -> Union[str, Response]:
 
                 files.append(file_data)
             else:
-                directories.append({"dirname": dir_entry.name})
+                directories.append(
+                    {"dirname": dir_entry.name, "last_modified": stat.st_mtime}
+                )
         return jsonify(
             {
                 "directories": directories,
