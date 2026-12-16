@@ -815,6 +815,21 @@ class StatusTaskIdTest(TestCase):
             int(constants.PrintStatus.STOPPED)
         )
 
+    def test_a_finished_print_reports_the_layers_it_reached(self) -> None:
+        # The card divides CurrentLayer by TotalLayer; idle reports 0 / 0,
+        # which showed as "NaN %".
+        self.history.start_task("model.ctb", 400)
+        self.history.update_progress("model.ctb", 100, 400)
+        self.history.finish_task(TaskStatus.STOPPED)
+        info = self._idle("model.ctb")["PrintInfo"]
+        expect((info["CurrentLayer"], info["TotalLayer"])).to_equal((100, 400))
+
+    def test_an_unknown_layer_count_is_never_zero(self) -> None:
+        self.history.start_task("model.ctb")
+        self.history.finish_task(TaskStatus.STOPPED)
+        info = self._idle("model.ctb")["PrintInfo"]
+        expect((info["CurrentLayer"], info["TotalLayer"])).to_equal((0, 1))
+
     def test_a_completed_print_is_reported_complete(self) -> None:
         self.history.start_task("model.ctb", 10)
         self.history.update_progress("model.ctb", 10, 10)

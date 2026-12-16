@@ -485,6 +485,13 @@ class SDCPService:
             if task.status == TaskStatus.COMPLETED
             else constants.PrintStatus.STOPPED
         )
+        # The printer card shows CurrentLayer / TotalLayer as a percentage,
+        # and an idle printer reports 0 / 0, which it shows as "NaN %".
+        # Report where the task got to; a task whose layer count was never
+        # known reads 0 rather than NaN.
+        total = task.total_layer or task.already_print_layer
+        info["CurrentLayer"] = task.already_print_layer
+        info["TotalLayer"] = total or 1
 
     async def _attributes_payload(self) -> Dict[str, Any]:
         payload = await self._in_executor(self._bridge.snapshot_attributes)
