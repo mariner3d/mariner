@@ -263,3 +263,9 @@ Troubleshooting SDCP
    time it starts, and it does not download them again. After a restart of
    ChituManager, entries it already knew go back to the placeholder. This is
    how the client behaves; Mariner keeps serving the thumbnails.
+
+**A history entry shows a garbled total time.**
+   Older Mariner versions listed a print in history while it was still running,
+   and ChituManager kept that copy, with no end time, for good. Mariner now
+   lists a print only once it has ended, so new entries are complete. An entry
+   the client already stored keeps its garbled time.

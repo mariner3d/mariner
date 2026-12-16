@@ -6,7 +6,7 @@ import os
 import pathlib
 import re
 import struct
-from typing import Any, List, Tuple, cast
+from typing import Any, Dict, List, Tuple, cast
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import Mock, patch
 
@@ -24,6 +24,7 @@ from mariner.exceptions import UnexpectedPrinterResponse
 from mariner.printer import ChiTuPrinter, PrinterState, PrintStatus
 from mariner.server.providers.sdcp import constants, identity, messages
 from mariner.server.providers.sdcp.bridge import PrinterBridge, strip_storage_prefix
+from mariner.server.providers.sdcp.history import HistoryStore, TaskStatus
 from mariner.server.providers.sdcp.service import SDCPService
 from mariner.server.providers.sdcp.thumbnails import png_to_bmp
 from mariner.server.providers.sdcp.uploads import UploadManager
@@ -750,6 +751,130 @@ class ServiceHeartbeatTest(IsolatedAsyncioTestCase):
         await self.service._handle_text(cast(Any, ws), "ping")
         expect(ws.sent).to_equal(1)
         expect(len(self.service._clients)).to_equal(0)
+
+
+class StatusTaskIdTest(TestCase):
+    service: Any
+
+    def setUp(self) -> None:
+        self.setUpPyfakefs(additional_skip_names=["importlib.metadata"])
+        self.history = HistoryStore(pathlib.Path("/tmp/sdcp_history.json"))
+        self.service = SDCPService.__new__(SDCPService)
+        self.service._history = self.history
+        self.service._idle_observations = 0
+
+    def _status(self, machine: int, print_status: int, filename: str) -> Dict[str, Any]:
+        return {
+            "CurrentStatus": [machine],
+            "PrintInfo": {
+                "Status": print_status,
+                "Filename": filename,
+                "TaskId": "derived-from-filename",
+            },
+        }
+
+    def _printing(self, filename: str) -> Dict[str, Any]:
+        payload = self._status(
+            int(constants.MachineStatus.PRINTING),
+            int(constants.PrintStatus.EXPOSURING),
+            filename,
+        )
+        self.service._record_history(payload)
+        self.service._attach_history_task(payload)
+        return payload
+
+    def _idle(self, filename: str) -> Dict[str, Any]:
+        payload = self._status(
+            int(constants.MachineStatus.IDLE),
+            int(constants.PrintStatus.IDLE),
+            filename,
+        )
+        self.service._record_history(payload)
+        self.service._attach_history_task(payload)
+        return payload
+
+    def test_printing_reports_the_open_history_task(self) -> None:
+        # ChituManager asks cmd 321 for this id. An id history does not know
+        # is never answered, so the print panel and history stay empty.
+        payload = self._printing("model.ctb")
+        expect(payload["PrintInfo"]["TaskId"]).to_equal(self.history.open_task_id())
+        expect(payload["PrintInfo"]["Status"]).to_equal(
+            int(constants.PrintStatus.EXPOSURING)
+        )
+
+    def test_a_stopped_print_stays_in_the_status_as_stopped(self) -> None:
+        # Seeing STOPPED or COMPLETE with the task's id is what makes the
+        # client file the task and download its thumbnail.
+        task_id = self._printing("model.ctb")["PrintInfo"]["TaskId"]
+        payload = self._idle("model.ctb")
+        for _ in range(5):
+            payload = self._idle("")
+        expect(self.history.open_task_id()).to_equal(None)
+        expect(payload["PrintInfo"]["TaskId"]).to_equal(task_id)
+        expect(payload["PrintInfo"]["Status"]).to_equal(
+            int(constants.PrintStatus.STOPPED)
+        )
+
+    def test_a_completed_print_is_reported_complete(self) -> None:
+        self.history.start_task("model.ctb", 10)
+        self.history.update_progress("model.ctb", 10, 10)
+        self.history.finish_task(TaskStatus.STOPPED)
+        payload = self._idle("model.ctb")
+        expect(payload["PrintInfo"]["Status"]).to_equal(
+            int(constants.PrintStatus.COMPLETE)
+        )
+
+    def test_the_closing_samples_keep_the_open_task(self) -> None:
+        task_id = self._printing("model.ctb")["PrintInfo"]["TaskId"]
+        payload = self._idle("model.ctb")
+        expect(self.history.open_task_id()).to_equal(task_id)
+        expect(payload["PrintInfo"]["TaskId"]).to_equal(task_id)
+        expect(payload["PrintInfo"]["Status"]).to_equal(int(constants.PrintStatus.IDLE))
+
+    def test_a_new_print_replaces_the_last_task(self) -> None:
+        old = self._printing("a.ctb")["PrintInfo"]["TaskId"]
+        for _ in range(3):
+            self._idle("")
+        new = self._printing("b.ctb")["PrintInfo"]["TaskId"]
+        expect(new != old).to_equal(True)
+        expect(new).to_equal(self.history.open_task_id())
+
+    def test_no_history_means_no_task_id(self) -> None:
+        payload = self._idle("model.ctb")
+        expect(payload["PrintInfo"]["TaskId"]).to_equal("")
+        expect(payload["PrintInfo"]["Status"]).to_equal(int(constants.PrintStatus.IDLE))
+
+    def test_history_disabled_leaves_the_status_alone(self) -> None:
+        self.service._history = None
+        payload = self._idle("model.ctb")
+        expect(payload["PrintInfo"]["TaskId"]).to_equal("derived-from-filename")
+
+
+class HistoryCommandTest(IsolatedAsyncioTestCase):
+    async def test_history_lists_only_finished_tasks(self) -> None:
+        history = Mock(spec=HistoryStore)
+        history.finished_task_ids.return_value = ["done"]
+        service = SDCPService.__new__(SDCPService)
+        service._history = history
+        ws = _OpenWebSocket()
+        await service._handle_text(
+            cast(Any, ws),
+            json.dumps(
+                {
+                    "Id": "client",
+                    "Data": {
+                        "Cmd": int(constants.Cmd.HISTORY_TASKS),
+                        "Data": {},
+                        "RequestID": "r1",
+                        "MainboardID": "m",
+                        "TimeStamp": 0,
+                        "From": 0,
+                    },
+                }
+            ),
+        )
+        reply = json.loads(ws.sent[-1])
+        expect(reply["Data"]["Data"]["HistoryData"]).to_equal(["done"])
 
 
 class ThumbnailUrlTest(TestCase):

@@ -335,7 +335,7 @@ class SDCPService:
             return
 
         if cmd == constants.Cmd.HISTORY_TASKS:
-            task_ids = self._history.task_ids() if self._history else []
+            task_ids = self._history.finished_task_ids() if self._history else []
             await self._reply(ws, cmd, {"Ack": 0, "HistoryData": task_ids}, request_id)
             return
 
@@ -409,6 +409,7 @@ class SDCPService:
             lambda: self._bridge.snapshot_status(transferring=transferring)
         )
         self._record_history(payload)
+        self._attach_history_task(payload)
         return payload
 
     def _record_history(self, payload: Dict[str, Any]) -> None:
@@ -442,6 +443,48 @@ class SDCPService:
             # Mariner cannot see the difference between a finished print and
             # a cancelled one, so the store infers it from layers reached.
             history.finish_task(TaskStatus.STOPPED)
+
+    def _attach_history_task(self, payload: Dict[str, Any]) -> None:
+        """Make the status name the history task it describes.
+
+        ChituManager asks for the details (cmd 321) of whatever
+        ``PrintInfo.TaskId`` a status carries. It shows them on the print
+        panel, and once a status reports that task STOPPED or COMPLETE it
+        files the task in its history and downloads the thumbnail. An id
+        that history does not know is asked for again on every status and
+        never answered, so nothing is shown and nothing is filed.
+
+        Like the printers the client was written for, the last task stays
+        in the status after it ends, with its outcome, until the next print.
+        """
+        history = self._history
+        if history is None:
+            return
+        info = payload.get("PrintInfo")
+        if not isinstance(info, dict):
+            return
+        info["TaskId"] = ""
+
+        task = history.latest_task()
+        if task is None:
+            return
+        printing = int(constants.MachineStatus.PRINTING) in (
+            payload.get("CurrentStatus") or []
+        )
+        if not task.finished:
+            # Opened by _record_history for this very file while printing,
+            # or still open for the few idle samples it takes to close.
+            if task.filename == info.get("Filename") or not printing:
+                info["TaskId"] = task.task_id
+            return
+        if printing:
+            return
+        info["TaskId"] = task.task_id
+        info["Status"] = int(
+            constants.PrintStatus.COMPLETE
+            if task.status == TaskStatus.COMPLETED
+            else constants.PrintStatus.STOPPED
+        )
 
     async def _attributes_payload(self) -> Dict[str, Any]:
         payload = await self._in_executor(self._bridge.snapshot_attributes)
