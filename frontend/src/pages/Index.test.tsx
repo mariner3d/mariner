@@ -66,4 +66,45 @@ describe("Index print controls", () => {
     await waitFor(() => expect(api.printStatus).toHaveBeenCalledTimes(2));
     expect(error).not.toHaveBeenCalled();
   });
+
+  it("shows the error message when Pause fails without a backend reason", async () => {
+    vi.mocked(api.printStatus).mockResolvedValue({
+      state: "PRINTING",
+      selected_file: "benchy.ctb",
+      progress: 10,
+      current_layer: 10,
+      layer_count: 100,
+      print_time_secs: 3600,
+      time_left_secs: 3240,
+    });
+    vi.spyOn(api, "printerCommand").mockRejectedValue(
+      new Error("Failed to fetch"),
+    );
+    const error = vi.spyOn(toast, "error");
+    renderIndex();
+
+    fireEvent.click(await screen.findByText("Pause"));
+
+    await waitFor(() =>
+      expect(error).toHaveBeenCalledWith("Could not pause the print", {
+        description: "Failed to fetch",
+      }),
+    );
+    expect(api.printerCommand).toHaveBeenCalledWith("pause_print");
+  });
+
+  it("still reports a failed Cancel when the error has no message", async () => {
+    vi.spyOn(api, "printerCommand").mockRejectedValue("offline");
+    const error = vi.spyOn(toast, "error");
+    renderIndex();
+
+    fireEvent.click(await screen.findByText("Cancel"));
+
+    await waitFor(() =>
+      expect(error).toHaveBeenCalledWith("Could not cancel the print", {
+        description: undefined,
+      }),
+    );
+    expect(api.printerCommand).toHaveBeenCalledWith("cancel_print");
+  });
 });
