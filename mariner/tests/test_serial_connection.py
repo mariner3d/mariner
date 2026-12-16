@@ -338,6 +338,108 @@ class SerialConnectionTest(TestCase):
         os.remove(device)
         os.rmdir(directory)
 
+    def _finishes_in_another_thread(self, func: Callable[[], None]) -> bool:
+        done: threading.Event = threading.Event()
+
+        def run() -> None:
+            func()
+            done.set()
+
+        threading.Thread(target=run, daemon=True).start()
+        return done.wait(timeout=2)
+
+    def _open_a_session(self) -> None:
+        with self._printer():
+            pass
+
+    def test_opening_or_closing_a_session_twice_is_harmless(self) -> None:
+        printer = self._printer()
+        printer.open()
+        printer.open()
+        expect(printer.get_selected_file()).to_equal("none.ctb")
+        printer.close()
+        printer.close()
+
+        expect(self._finishes_in_another_thread(self._open_a_session)).to_equal(True)
+
+    def test_a_session_that_fails_to_open_lets_go_of_the_lock(self) -> None:
+        def no_permission() -> serial.Serial:
+            raise PermissionError("[Errno 13] Permission denied: '/dev/ttyS3'")
+
+        self.connection = SerialConnection(port_factory=no_permission)
+
+        with self.assertRaises(PermissionError):
+            self._printer().open()
+
+        # another thread gets as far as the same error instead of waiting
+        def open_again() -> None:
+            with self.assertRaises(PermissionError):
+                self._printer().open()
+
+        expect(self._finishes_in_another_thread(open_again)).to_equal(True)
+
+    def test_commands_without_a_port_raise(self) -> None:
+        self.board.unplug()
+
+        with self._printer() as printer:
+            with self.assertRaises(UnexpectedPrinterResponse):
+                printer.pause_printing()
+            with self.assertRaises(serial.SerialException):
+                printer._serial_port
+
+    def test_an_unexpected_reply_raises(self) -> None:
+        # the fake board answers M4002 with a bare "ok", without a version
+        with self._printer() as printer:
+            with self.assertRaises(UnexpectedPrinterResponse):
+                printer.get_firmware_version()
+
+    def test_disconnect_without_a_port_does_nothing(self) -> None:
+        self.connection.disconnect()
+
+        with self._printer() as printer:
+            expect(printer.get_selected_file()).to_equal("none.ctb")
+        expect(len(self.board.ports)).to_equal(1)
+
+    def test_a_port_that_fails_to_close_is_still_replaced(self) -> None:
+        with self._printer() as printer:
+            printer.pause_printing()
+
+        self.board.unplug()
+        self.board.plug_in()
+
+        with patch.object(
+            self.board.ports[0],
+            "close",
+            side_effect=serial.SerialException("close failed"),
+        ):
+            with self._printer() as printer:
+                with self.assertRaises(UnexpectedPrinterResponse):
+                    printer.pause_printing()
+
+        with self._printer() as printer:
+            printer.pause_printing()
+        expect(len(self.board.ports)).to_equal(2)
+        expect(self.board.ports[-1].is_open).to_equal(True)
+
+    def test_reopens_when_the_configured_port_changes(self) -> None:
+        with patch(
+            "mariner.printer.config.get_printer_serial_port",
+            return_value="/dev/ttyS3",
+        ):
+            with self._printer() as printer:
+                expect(printer.get_selected_file()).to_equal("none.ctb")
+
+        with patch(
+            "mariner.printer.config.get_printer_serial_port",
+            return_value="/dev/ttyACM0",
+        ):
+            with self._printer() as printer:
+                expect(printer.get_selected_file()).to_equal("none.ctb")
+
+        expect(len(self.board.ports)).to_equal(2)
+        expect(self.board.ports[0].closed).to_equal(True)
+        expect(self.board.ports[1].port).to_equal("/dev/ttyACM0")
+
 
 class SharedConnectionTest(TestCase):
     """The REST API and the SDCP bridge go through the same connection."""
@@ -394,3 +496,33 @@ class SharedConnectionTest(TestCase):
 
         self.board.plug_in()
         expect(self._api_status()).to_equal(("IDLE", "none.ctb"))
+
+    def test_sdcp_bridge_reports_closed_when_a_read_fails(self) -> None:
+        bridge: PrinterBridge = PrinterBridge()
+
+        with patch.object(
+            ChiTuPrinter,
+            "get_selected_file",
+            side_effect=UnexpectedPrinterResponse("garbage"),
+        ):
+            expect(bridge._read_printer()).to_equal(
+                (PrinterState.CLOSED, "", 0, 0, None)
+            )
+
+        # the fake board answers M4002 without a version
+        expect(bridge._read_firmware_version()).to_equal(None)
+
+    def test_sdcp_bridge_reports_closed_when_the_port_cannot_be_used(self) -> None:
+        def no_permission() -> serial.Serial:
+            raise PermissionError("[Errno 13] Permission denied: '/dev/ttyS3'")
+
+        bridge: PrinterBridge = PrinterBridge()
+
+        with patch(
+            "mariner.printer._shared_connection",
+            SerialConnection(port_factory=no_permission),
+        ):
+            expect(bridge._read_printer()).to_equal(
+                (PrinterState.CLOSED, "", 0, 0, None)
+            )
+            expect(bridge._read_firmware_version()).to_equal(None)
