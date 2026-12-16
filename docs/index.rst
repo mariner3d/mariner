@@ -26,6 +26,7 @@ Mariner 2 provides the following features:
 - Browse files available for printing.
 - Inspect ``.ctb``, ``.cbddlp`` and ``.fdg`` files: including image preview,
   print time, slicing settings and other metadata.
+- A :ref:`REST API <REST API>` for scripts and home automation.
 
 .. toctree::
    :hidden:
@@ -34,6 +35,7 @@ Mariner 2 provides the following features:
    install
    network-printing
    sdcp-clients
+   rest-api
    troubleshooting
    contributing
 
