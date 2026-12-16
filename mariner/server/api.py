@@ -15,6 +15,7 @@ from flask import (
     make_response,
     request,
 )
+from flask_wtf.csrf import generate_csrf
 from pyre_extensions import none_throws
 from werkzeug.utils import secure_filename
 
@@ -138,6 +139,13 @@ def handle_mariner_exception(exception: MarinerException) -> Tuple[Response, int
         ),
         500,
     )
+
+
+@api.route("/csrf_token", methods=["GET"])
+def csrf_token() -> Union[str, Response]:
+    # Flask puts the token in the page it serves. The Vite dev server serves
+    # index.html without rendering it, so the frontend asks for one here.
+    return jsonify({"csrf_token": generate_csrf()})
 
 
 @api.route("/print_status", methods=["GET"])

@@ -546,6 +546,22 @@ class MarinerServerTest(TestCase):
         response = self.client.get("/api/file_preview?filename=../../etc/passwd")
         expect(response.status_code).to_equal(400)
 
+    def test_csrf_token_lets_an_upload_through(self) -> None:
+        app.config["WTF_CSRF_ENABLED"] = True
+        self.addCleanup(app.config.update, {"WTF_CSRF_ENABLED": False})
+
+        def upload(headers: dict[str, str]) -> Any:
+            data = {"file": (io.BytesIO(b"abcdef"), "myfile.ctb")}
+            with patch.object(FileStorage, "save"):
+                return self.client.post("/api/upload_file", data=data, headers=headers)
+
+        expect(upload({}).status_code).to_equal(400)
+
+        response = self.client.get("/api/csrf_token")
+        expect(response.status_code).to_equal(200)
+        token = response.get_json()["csrf_token"]
+        expect(upload({"X-CSRFToken": token}).status_code).to_equal(200)
+
     def test_upload_file_without_a_file(self) -> None:
         response = self.client.post("/api/upload_file")
         expect(response.status_code).to_equal(400)
