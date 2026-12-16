@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileListResponse } from "@/lib/api";
 import {
   DEFAULT_PREFERENCES,
@@ -157,5 +157,27 @@ describe("file list preferences", () => {
       ...DEFAULT_PREFERENCES,
       hideHidden: true,
     });
+
+    localStorage.setItem(
+      "mariner-file-list",
+      JSON.stringify({ key: "name", direction: "asc", hideHidden: "yes" }),
+    );
+    expect(loadPreferences()).toEqual({
+      key: "name",
+      direction: "asc",
+      hideHidden: false,
+    });
+  });
+
+  it("are not lost to a full or disabled storage", () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+
+    expect(() =>
+      savePreferences({ key: "name", direction: "asc", hideHidden: false }),
+    ).not.toThrow();
+
+    vi.restoreAllMocks();
   });
 });

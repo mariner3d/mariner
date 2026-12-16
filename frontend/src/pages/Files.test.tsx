@@ -213,6 +213,46 @@ function dragEvent(...files: File[]) {
   return { dataTransfer: { types: ["Files"], files, dropEffect: "none" } };
 }
 
+describe("Files list rows", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  it("shows size, print time and whether a file can be printed", async () => {
+    vi.spyOn(api, "listFiles").mockResolvedValue({
+      directories: [],
+      files: [
+        {
+          filename: "model.ctb",
+          path: "model.ctb",
+          can_be_printed: true,
+          print_time_secs: 5400,
+          size_bytes: 2 * 1024 * 1024,
+          last_modified: 1_700_000_000,
+        },
+        {
+          filename: "notes.txt",
+          path: "notes.txt",
+          can_be_printed: false,
+          size_bytes: 6,
+          last_modified: 1_700_000_000,
+        },
+      ],
+    });
+    renderFiles();
+
+    const model = await screen.findByRole("button", { name: /model\.ctb/ });
+    expect(model).toHaveTextContent("2.0 MB");
+    expect(model).toHaveTextContent("1h 30m");
+    expect(model).toHaveTextContent("print");
+
+    const notes = screen.getByRole("button", { name: /notes\.txt/ });
+    expect(notes).toHaveTextContent("6 B");
+    expect(notes).not.toHaveTextContent("print");
+  });
+});
+
 describe("Files drag and drop", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -233,6 +273,42 @@ describe("Files drag and drop", () => {
 
     fireEvent.dragLeave(page, dragEvent());
     expect(screen.queryByText(/Drop files to upload to/)).toBeNull();
+  });
+
+  it("lets files be dropped, and leaves other drags to the browser", async () => {
+    renderFiles();
+    await screen.findByText(/No files found/);
+    const page = screen.getByTestId("files-page");
+
+    const withFiles = dragEvent();
+    expect(fireEvent.dragOver(page, withFiles)).toBe(false);
+    expect(withFiles.dataTransfer.dropEffect).toBe("copy");
+
+    expect(
+      fireEvent.dragOver(page, {
+        dataTransfer: { types: ["text/plain"], files: [] },
+      }),
+    ).toBe(true);
+  });
+
+  it("uploads into the folder being viewed", async () => {
+    vi.mocked(api.listFiles).mockImplementation(async (path = ".") =>
+      path === "."
+        ? { directories: [{ dirname: "models" }], files: [] }
+        : { directories: [], files: [] },
+    );
+    const upload = vi.spyOn(api, "uploadFile").mockResolvedValue();
+    renderFiles();
+    fireEvent.click(await screen.findByRole("button", { name: "models" }));
+    await screen.findByText(/No files found/);
+    const page = screen.getByTestId("files-page");
+    const file = new File(["model"], "part.ctb");
+
+    fireEvent.dragEnter(page, dragEvent(file));
+    expect(screen.getByText("/models", { selector: "span" })).toBeVisible();
+    fireEvent.drop(page, dragEvent(file));
+
+    await waitFor(() => expect(upload).toHaveBeenCalledWith(file, "models"));
   });
 
   it("ignores a drag that carries no files", async () => {
