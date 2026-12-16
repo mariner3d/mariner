@@ -87,6 +87,9 @@ def strip_storage_prefix(path: str) -> str:
     for prefix in (constants.LOCAL_PREFIX, constants.USB_PREFIX):
         if value.startswith(prefix):
             return value.removeprefix(prefix)
+        # The storage itself, as the client names it when opening it.
+        if value == prefix.rstrip("/"):
+            return ""
     return value.lstrip("/")
 
 
@@ -442,6 +445,8 @@ class PrinterBridge:
     # -- file management -----------------------------------------------
 
     def list_files(self, url: str) -> List[Dict[str, Any]]:
+        if url.strip() in ("", "/"):
+            return self._list_storages()
         relative = strip_storage_prefix(url)
         directory = _safe_resolve(relative) if relative else _safe_resolve("")
         if directory is None or not os.path.isdir(directory):
@@ -486,6 +491,29 @@ class PrinterBridge:
         except OSError as exc:
             logger.warning("SDCP: listing %s failed: %s", directory, exc)
         return entries
+
+    def _list_storages(self) -> List[Dict[str, Any]]:
+        """The storages at the root of the file tree.
+
+        ChituManager draws every entry of the "/" listing as a storage card
+        and opens it by name, so files listed here show up as storages that
+        open empty. Mariner has one files directory, offered as the internal
+        storage.
+        """
+        try:
+            usage = shutil.disk_usage(config.get_files_directory())
+            used, total = usage.used, usage.total
+        except OSError:
+            used, total = 0, 0
+        return [
+            {
+                "name": constants.LOCAL_PREFIX.rstrip("/"),
+                "usedSize": used,
+                "totalSize": total,
+                "storageType": 0,
+                "type": 0,
+            }
+        ]
 
     def delete(self, file_list: List[str], folder_list: List[str]) -> List[str]:
         """Delete the given paths, returning the ones that could not be removed."""

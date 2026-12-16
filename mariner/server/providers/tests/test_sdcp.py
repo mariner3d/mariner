@@ -45,6 +45,11 @@ class StripStoragePrefixTest(TestCase):
     def test_handles_empty(self) -> None:
         expect(strip_storage_prefix("")).to_equal("")
 
+    def test_storage_names_resolve_to_the_files_root(self) -> None:
+        # The client opens a storage by the name it was listed under.
+        expect(strip_storage_prefix("/local")).to_equal("")
+        expect(strip_storage_prefix("/usb")).to_equal("")
+
 
 class MessageEnvelopeTest(TestCase):
     def setUp(self) -> None:
@@ -414,6 +419,22 @@ class SDCPBridgeTest(TestCase):
         expect(names["/local/nested"]["type"]).to_equal(0)
         # Unprintable files are filtered out by the mainboard per the spec.
         expect("/local/notes.txt" in names).to_equal(False)
+
+    def test_list_files_root_lists_the_storage(self) -> None:
+        # ChituManager draws each entry of "/" as a storage card. Listing the
+        # files there showed every model as an "Internal Storage" that
+        # opened empty.
+        for url in ("/", ""):
+            entries = self.bridge.list_files(url)
+            expect(len(entries)).to_equal(1)
+            expect(entries[0]["name"]).to_equal("/local")
+            expect(entries[0]["type"]).to_equal(0)
+            expect(entries[0]["storageType"]).to_equal(0)
+            expect(entries[0]["totalSize"] >= entries[0]["usedSize"]).to_equal(True)
+
+    def test_opening_the_storage_lists_its_files(self) -> None:
+        names = [entry["name"] for entry in self.bridge.list_files("/local")]
+        expect("/local/foobar.ctb" in names).to_equal(True)
 
     def test_list_files_rejects_escape(self) -> None:
         expect(self.bridge.list_files("/local/../../etc")).to_equal([])
