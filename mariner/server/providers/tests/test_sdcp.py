@@ -6,6 +6,7 @@ import os
 import pathlib
 import re
 import struct
+import tempfile
 from typing import Any, Dict, List, Tuple, cast
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import Mock, patch
@@ -432,6 +433,14 @@ class SDCPBridgeTest(TestCase):
             expect(entries[0]["type"]).to_equal(0)
             expect(entries[0]["storageType"]).to_equal(0)
             expect(entries[0]["totalSize"] >= entries[0]["usedSize"]).to_equal(True)
+
+    def test_storage_without_disk_usage_reports_zero(self) -> None:
+        with patch(
+            "mariner.server.providers.sdcp.bridge.shutil.disk_usage",
+            side_effect=OSError,
+        ):
+            entry = self.bridge.list_files("/")[0]
+        expect((entry["usedSize"], entry["totalSize"])).to_equal((0, 0))
 
     def test_opening_the_storage_lists_its_files(self) -> None:
         names = [entry["name"] for entry in self.bridge.list_files("/local")]
@@ -863,6 +872,57 @@ class StatusTaskIdTest(TestCase):
         self.service._history = None
         payload = self._idle("model.ctb")
         expect(payload["PrintInfo"]["TaskId"]).to_equal("derived-from-filename")
+
+    def test_a_print_of_an_unknown_file_does_not_show_the_last_task(self) -> None:
+        # Printing with no file name opens no task, so the finished one is
+        # still the newest. It must not be reported as this print.
+        self.history.start_task("old.ctb")
+        self.history.finish_task(TaskStatus.STOPPED)
+        payload = self._status(
+            int(constants.MachineStatus.PRINTING),
+            int(constants.PrintStatus.EXPOSURING),
+            "",
+        )
+        self.service._attach_history_task(payload)
+        expect(payload["PrintInfo"]["TaskId"]).to_equal("")
+        expect(payload["PrintInfo"]["Status"]).to_equal(
+            int(constants.PrintStatus.EXPOSURING)
+        )
+
+    def test_a_status_without_print_info_is_left_alone(self) -> None:
+        self.history.start_task("model.ctb")
+        payload: Dict[str, Any] = {"CurrentStatus": [0]}
+        self.service._attach_history_task(payload)
+        expect(payload).to_equal({"CurrentStatus": [0]})
+
+
+class StatusPayloadTest(IsolatedAsyncioTestCase):
+    async def test_status_payload_names_the_history_task(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            history = HistoryStore(pathlib.Path(tmp) / "history.json")
+            bridge = Mock(spec=PrinterBridge)
+            bridge.snapshot_status.return_value = {
+                "CurrentStatus": [int(constants.MachineStatus.PRINTING)],
+                "PrintInfo": {
+                    "Status": int(constants.PrintStatus.EXPOSURING),
+                    "Filename": "model.ctb",
+                    "TotalLayer": 10,
+                    "CurrentLayer": 1,
+                    "TaskId": "derived-from-filename",
+                },
+            }
+            uploads = Mock(spec=UploadManager)
+            uploads.is_transferring.return_value = False
+            service = SDCPService.__new__(SDCPService)
+            service._bridge = bridge
+            service._uploads = uploads
+            service._history = history
+            service._idle_observations = 0
+            service._loop = asyncio.get_running_loop()
+
+            payload = await service._status_payload()
+
+            expect(payload["PrintInfo"]["TaskId"]).to_equal(history.open_task_id())
 
 
 class HistoryCommandTest(IsolatedAsyncioTestCase):
