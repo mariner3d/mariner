@@ -258,3 +258,8 @@ Troubleshooting SDCP
    The same applies to a print whose file was deleted before the client first
    saw it: with no file there is no thumbnail to offer, and the client does not
    ask again later.
+
+   ChituManager also keeps the downloaded images in a folder it empties every
+   time it starts, and it does not download them again. After a restart of
+   ChituManager, entries it already knew go back to the placeholder. This is
+   how the client behaves; Mariner keeps serving the thumbnails.
