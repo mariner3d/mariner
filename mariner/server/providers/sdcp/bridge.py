@@ -21,6 +21,7 @@ from mariner.file_formats.utils import get_file_extension, get_supported_extensi
 from mariner.printer import ChiTuPrinter, PrinterState
 from mariner.server.api import _layer_from_byte_offset
 from mariner.server.providers.sdcp import constants, identity
+from mariner.server.providers.sdcp.thumbnails import png_to_bmp
 from mariner.server.utils import (
     read_cached_preview,
     read_cached_sliced_model_file,
@@ -367,6 +368,21 @@ class PrinterBridge:
             return read_cached_preview(path)
         except Exception as exc:
             logger.debug("SDCP: no preview for %s: %s", filename, exc)
+            return None
+
+    def render_thumbnail(self, filename: str) -> Optional[bytes]:
+        """BMP thumbnail bytes for *filename*, or None if it cannot be made.
+
+        See ``thumbnails`` for why SDCP clients get a BMP rather than the PNG
+        the web interface uses.
+        """
+        preview = self.render_preview(filename)
+        if preview is None:
+            return None
+        try:
+            return png_to_bmp(preview)
+        except Exception as exc:
+            logger.debug("SDCP: could not convert the preview of %s: %s", filename, exc)
             return None
 
     def _task_id(self, filename: str) -> str:

@@ -572,28 +572,31 @@ class SDCPService:
     # -- thumbnails -----------------------------------------------------
 
     def _thumbnail_url(self, task_id: str, filename: str) -> str:
-        """Address for a task's preview, or "" when it cannot be rendered.
+        """Address for a task's thumbnail, or "" when it cannot be rendered.
 
         The file may have been deleted since the print, in which case the
         spec's Thumbnail field is better left empty than pointing at a 404.
 
-        The ".png" is load bearing, not decoration. Clients do not render
-        this address directly: ChituManager downloads it, saves it under the
-        last path segment, and re-serves it from a local HTTP server that
-        picks Content-Type from a fixed extension table. A bare task id
-        lands there with no extension and no usable type, so the image never
-        appears. _handle_thumbnail strips the suffix again on the way in.
+        The ".bmp" is load bearing. ChituManager only finds a downloaded
+        thumbnail again when its address contains "bmp"; anything else is
+        filed where its page never looks, and the card shows a placeholder.
+        See ``thumbnails`` for the details.
         """
         if not filename or not self._bridge.has_preview(filename):
             return ""
         host = identity.get_local_ip()
         port = config.get_sdcp_server_port()
-        return f"http://{host}:{port}{constants.THUMBNAIL_PATH}/{task_id}.png"
+        return (
+            f"http://{host}:{port}{constants.THUMBNAIL_PATH}/{task_id}"
+            f"{constants.THUMBNAIL_SUFFIX}"
+        )
 
     async def _handle_thumbnail(self, request: web.Request) -> web.Response:
-        task_id = request.match_info.get("task_id", "")
-        # Strip a trailing extension so /thumbnail/<id>.png also resolves.
-        task_id = task_id.rsplit(".", 1)[0]
+        name = request.match_info.get("task_id", "")
+        # Addresses handed out before thumbnails became BMPs end in ".png",
+        # and a client may still hold one, so that suffix keeps serving PNG.
+        task_id, _dot, suffix = name.partition(".")
+        as_png = suffix.lower() == "png"
 
         if self._history is None:
             raise web.HTTPNotFound()
@@ -601,10 +604,15 @@ class SDCPService:
         if not filename:
             raise web.HTTPNotFound()
 
-        preview = await self._in_executor(self._bridge.render_preview, filename)
-        if preview is None:
+        if as_png:
+            image = await self._in_executor(self._bridge.render_preview, filename)
+            content_type = "image/png"
+        else:
+            image = await self._in_executor(self._bridge.render_thumbnail, filename)
+            content_type = "image/bmp"
+        if image is None:
             raise web.HTTPNotFound()
-        return web.Response(body=preview, content_type="image/png")
+        return web.Response(body=image, content_type=content_type)
 
     # -- helpers --------------------------------------------------------
 
